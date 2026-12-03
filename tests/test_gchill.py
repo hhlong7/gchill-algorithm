@@ -79,8 +79,8 @@ def test_bw_order_smallest_demand_first():
 
 
 #run a whole dag on the view. no dram sharing here: every kernel just takes its time alone
-def run(kernels):
-    view, policy, done, started = View(kernels, TABLE), Gchill(), set(), []
+def run(kernels, policy=None):
+    view, policy, done, started = View(kernels, TABLE), policy or Gchill(), set(), []
     policy.on_submit(kernels, view)
     waiting = list(kernels)
     while len(done) < len(kernels):
