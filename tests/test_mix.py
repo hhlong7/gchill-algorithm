@@ -1,6 +1,6 @@
 import pytest
 from workloads.format import Kernel, Workload, load
-from workloads.mix import SUITE, mix
+from workloads.mix import SUITE, mix, HELDOUT
 
 
 #a -> b, every kernel released at 0
@@ -33,7 +33,8 @@ def test_rejects_mixed_dtypes():
 
 #every saved suite mix loads and holds exactly its members' kernels, in order
 def test_suite_files():
-    for name, members in SUITE.items():
-        parts = [load(f"data/workloads/{m}.json") for m in members]
-        w = load(f"data/workloads/{name}.json")
-        assert [(k.type, k.shape) for k in w.kernels] == [(k.type, k.shape) for p in parts for k in p.kernels]
+    for folder, suite in [("data/workloads", SUITE), ("data/heldout", HELDOUT)]:
+        for name, members in suite.items():
+            parts = [load(f"{folder}/{m}.json") for m in members]
+            w = load(f"{folder}/{name}.json")
+            assert [(k.type, k.shape) for k in w.kernels] == [(k.type, k.shape) for p in parts for k in p.kernels]

@@ -76,8 +76,9 @@ def load_rec(path, name):
 
 
 if __name__ == "__main__":
-    for path in sorted(glob.glob("data/chameleon/*.rec")):
-        name = os.path.splitext(os.path.basename(path))[0]
-        w = load_rec(path, name)
-        save(w, f"data/workloads/{name}.json")
-        print(f"{w.name}: {len(w.kernels)} kernels -> data/workloads/{name}.json")
+    for traces, folder in [("data/chameleon", "data/workloads"), ("data/chameleon/heldout", "data/heldout")]:
+        for path in sorted(glob.glob(f"{traces}/*.rec")):
+            name = os.path.splitext(os.path.basename(path))[0]
+            w = load_rec(path, name)
+            save(w, f"{folder}/{name}.json")
+            print(f"{w.name}: {len(w.kernels)} kernels -> {folder}/{name}.json")

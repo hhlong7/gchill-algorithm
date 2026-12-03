@@ -20,13 +20,9 @@ import torchvision
 from workloads.format import Kernel, Workload, save
 
 aten = torch.ops.aten
-ELEMENTWISE = {aten.batch_norm.default, aten.layer_norm.default, aten.relu.default, aten.relu_.default,
-               aten.gelu.default, aten.tanh.default, aten.add.Tensor, aten.add_.Tensor,
-               aten.embedding.default}
+ELEMENTWISE = {aten.batch_norm.default, aten.layer_norm.default, aten.relu.default, aten.relu_.default, aten.gelu.default, aten.tanh.default, aten.add.Tensor, aten.add_.Tensor, aten.embedding.default, aten.cat.default}
 POOLS = {aten.max_pool2d.default, aten.adaptive_avg_pool2d.default}
-NO_DATA = {aten.view.default, aten.reshape.default, aten.flatten.using_ints, aten.transpose.int,
-           aten.unsqueeze.default, aten.expand.default, aten.slice.Tensor, aten.select.int,
-           aten.contiguous.default, aten.dropout.default}
+NO_DATA = {aten.view.default, aten.reshape.default, aten.flatten.using_ints, aten.transpose.int, aten.unsqueeze.default, aten.expand.default, aten.slice.Tensor, aten.select.int, aten.contiguous.default, aten.dropout.default, aten.permute.default, aten.unflatten.int, aten.squeeze.dim}
 ATTENTION = aten.scaled_dot_product_attention.default
 
 
@@ -103,10 +99,14 @@ def bert_base(seq_len=128):
 
 
 if __name__ == "__main__":
-    os.makedirs("data/workloads", exist_ok=True)
-    models = [("resnet50_b1", torchvision.models.resnet50(weights=None), torch.randn(1, 3, 224, 224)),
-              ("bert_base_s128_b1", *bert_base(128))]
-    for name, model, example in models:
-        w = import_model(model, example, name)
-        save(w, f"data/workloads/{name}.json")
-        print(f"{w.name}: {len(w.kernels)} kernels -> data/workloads/{name}.json")
+    nets, image = torchvision.models, torch.randn(1, 3, 224, 224)
+    folders = {
+        "data/workloads": [("resnet50_b1", nets.resnet50(weights=None), image), ("bert_base_s128_b1", *bert_base(128))],
+        "data/heldout": [("resnet101_b1", nets.resnet101(weights=None), image), ("vit_b16_b1", nets.vit_b_16(weights=None), image), ("googlenet_b1", nets.googlenet(weights=None, aux_logits=False, init_weights=False), image)],
+    }
+    for folder, models in folders.items():
+        os.makedirs(folder, exist_ok=True)
+        for name, model, example in models:
+            w = import_model(model, example, name)
+            save(w, f"{folder}/{name}.json")
+            print(f"{w.name}: {len(w.kernels)} kernels -> {folder}/{name}.json")

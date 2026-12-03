@@ -14,4 +14,13 @@ def test_add_load_lookup(tmp_path):
 
 def test_distinct_covers_the_suite():
     kinds = table.distinct()
-    assert len(kinds) == 48 and len({(t, table.shape_key(s)) for t, s in kinds}) == 48
+    assert len(kinds) == 145 and len({(t, table.shape_key(s)) for t, s in kinds}) == 145
+
+#every shape of every workload has its rows: cpu on 1-4 cores (elementwise and reduce: 1), gemms on the accelerator too
+def test_both_tables_have_every_row():
+    for path in ["data/kernel_table.csv", "data/kernel_table_bigsram.csv"]:
+        rows = table.load(path)
+        for t, s in table.distinct():
+            need = [("cpu", c) for c in ((1,) if t in ("elementwise", "reduce") else (1, 2, 3, 4))]
+            need += [("accel", 1)] if t in ("gemm", "bgemm") else []
+            assert all((t, table.shape_key(s), resource, c) in rows for resource, c in need), (path, t, s)

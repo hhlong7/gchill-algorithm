@@ -18,6 +18,13 @@ SUITE = {
     "mix_bert_cholesky_lu": ["bert_base_s128_b1", "cholesky_8x512", "lu_8x512"],
 }
 
+#same idea for data/heldout, made of its own workloads
+HELDOUT = {
+    "mix_resnet101_vit_b1": ["resnet101_b1", "vit_b16_b1"],
+    "mix_2googlenet_2vit_b1": ["googlenet_b1", "googlenet_b1", "vit_b16_b1", "vit_b16_b1"],
+    "mix_vit_cholesky_lu": ["vit_b16_b1", "cholesky_12x384", "lu_10x384"],
+}
+
 
 #parts: list of (workload, arrival_ns) -> one workload with every part's kernels
 def mix(name, parts):
@@ -34,7 +41,8 @@ def mix(name, parts):
 
 
 if __name__ == "__main__":
-    for name, members in SUITE.items():
-        w = mix(name, [(load(f"data/workloads/{m}.json"), 0.0) for m in members])
-        save(w, f"data/workloads/{name}.json")
-        print(f"{w.name}: {len(members)} requests, {len(w.kernels)} kernels -> data/workloads/{name}.json")
+    for folder, suite in [("data/workloads", SUITE), ("data/heldout", HELDOUT)]:
+        for name, members in suite.items():
+            w = mix(name, [(load(f"{folder}/{m}.json"), 0.0) for m in members])
+            save(w, f"{folder}/{name}.json")
+            print(f"{w.name}: {len(members)} requests, {len(w.kernels)} kernels -> {folder}/{name}.json")

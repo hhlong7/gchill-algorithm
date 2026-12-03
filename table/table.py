@@ -32,9 +32,9 @@ def config_hash(*paths):
 
 
 #everyt distinct type and shape in the saved workload would be sorted to list of (type, shape dict)
-def distinct(pattern="data/workloads/*.json"):
+def distinct(folders=("data/workloads", "data/heldout")):
     seen = {}
-    for path in glob.glob(pattern):
+    for path in [p for folder in folders for p in glob.glob(f"{folder}/*.json")]:
         for k in load_workload(path).kernels:
             seen[(k.type, shape_key(k.shape))] = (k.type, dict(k.shape))
     return [seen[key] for key in sorted(seen)]

@@ -76,3 +76,23 @@ def test_bert_base():
     assert w.kernels[9].shape == {"b": 12, "m": 128, "n": 128, "k": 64} #layer 0 q @ k^T: 12 heads of 64
     assert w.kernels[9].deps == (6, 7)
     assert [k.id for k in w.kernels if not k.deps] == [0, 1, 3] #word, token type and position embeddings
+
+#giga multiply-adds of the gemms and bgemms. torchvision publishes the same count for every model ("_ops")
+def gmacs(w):
+    return sum(k.shape.get("b", 1) * k.shape["m"] * k.shape["n"] * k.shape["k"]
+               for k in w.kernels if k.type in ("gemm", "bgemm")) / 1e9
+
+@pytest.mark.parametrize("name, weights", [("resnet101", "ResNet101_Weights"), ("vit_b_16", "ViT_B_16_Weights")])
+def test_heldout_models_match_torchvision(name, weights):
+    w = import_model(getattr(torchvision.models, name)(weights=None), torch.randn(1, 3, 224, 224), name)
+    validate(w)
+    want = getattr(torchvision.models, weights).IMAGENET1K_V1.meta["_ops"]
+    assert gmacs(w) == pytest.approx(want, rel=0.001)
+
+#googlenet: 9 inception blocks, each one joins 4 branches with a cat
+def test_googlenet():
+    model = torchvision.models.googlenet(weights=None, aux_logits=False, init_weights=False)
+    w = import_model(model, torch.randn(1, 3, 224, 224), "googlenet")
+    validate(w)
+    assert gmacs(w) == pytest.approx(torchvision.models.GoogLeNet_Weights.IMAGENET1K_V1.meta["_ops"], rel=0.001)
+    assert sum(len(k.deps) == 4 for k in w.kernels) == 9
