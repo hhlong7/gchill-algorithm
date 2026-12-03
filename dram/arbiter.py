@@ -24,3 +24,12 @@ def allocate_priority(demands, order, peak, deliver=lambda n: 1.0):
         if got[kid] < want: #dram is full
             break
     return got
+
+"""
+for eg: peak is 20gb/s, with losses, 1 kernel gets 18 in total and 2 kernels get 16 in total
+kernel 1 wants 10, 2 wants 100, => order is [1, 2]
+
+-kernel 1: 18 is available and it wants 10, so got what it want
+-kernel 2: two kernels so about 16, 16 - 10 = 6 left, so 2 gets 6
+-tho 2 wanted more than it got, dram is full then so the loop stops
+"""
