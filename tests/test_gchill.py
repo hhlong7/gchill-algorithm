@@ -1,9 +1,10 @@
 import glob
 import pytest
-from policies.gchill import alone, fastest, upward_rank
+from dram.arbiter import allocate_priority
 from table import table
 from workloads.format import Kernel, load
-from policies.gchill import alone, choose, dispatch, fastest, traffic, upward_rank, widen
+from sim.view import View
+from policies.gchill import Gchill, alone, bw_order, choose, dispatch, fastest, traffic, upward_rank, widen
 
 TABLE = table.load()
 GEMM = {"m": 256, "n": 256, "k": 256}
@@ -67,3 +68,58 @@ def test_dispatch():
 def test_traffic():
     assert traffic(Kernel(0, "gemm", GEMM), TABLE) == {"cpu": 1813440, "accel": 2686956}
     assert list(traffic(Kernel(0, "potrf", {"b": 256}), TABLE)) == ["cpu"]
+
+#kernel 0 = a gemm on the accelerator (wants 132 GB/s), 1 and 2 = the same gemm on 1 core each (2.9 GB/s)
+#smallest first: both cores get all they want and the accelerator gets the rest. accelerator first: the cores get 0
+def test_bw_order_smallest_demand_first():
+    demands = {0: 132.0, 1: 2.9, 2: 2.9}
+    assert bw_order(demands) == [1, 2, 0]
+    assert allocate_priority(demands, bw_order(demands), 19.2) == pytest.approx({0: 13.4, 1: 2.9, 2: 2.9})
+    assert allocate_priority(demands, [0, 1, 2], 19.2) == {0: 19.2, 1: 0, 2: 0}
+
+
+#run a whole dag on the view. no dram sharing here: every kernel just takes its time alone
+def run(kernels):
+    view, policy, done, started = View(kernels, TABLE), Gchill(), set(), []
+    policy.on_submit(kernels, view)
+    waiting = list(kernels)
+    while len(done) < len(kernels):
+        for k in [k for k in waiting if done.issuperset(k.deps)]:
+            waiting.remove(k)
+            policy.on_queued(k, view)
+        for k, resource, cores in policy.pick(view):
+            view.start(k, resource, cores) #raises if the resource isn't free
+            started.append((k.id, resource, cores))
+        time = {kid: alone(r.kernel, TABLE, view.peak_bw)[(r.resource, r.cores)] for kid, r in view.running.items()}
+        step = min(r.left * time[kid] for kid, r in view.running.items())
+        view.now += step
+        for kid, r in list(view.running.items()):
+            r.left -= step / time[kid]
+            if r.left < 1e-9:
+                view.finish(kid)
+                done.add(kid)
+    return view.now, started
+
+#potrf 0, then gemm 1. the potrf gets 3 cores (a 4th makes it slower), then the gemm goes to the accelerator
+def test_gchill_runs_a_small_dag():
+    ks = (Kernel(0, "potrf", {"b": 256}), Kernel(1, "gemm", GEMM, (0,)))
+    end, started = run(ks)
+    assert started == [(0, "cpu", 3), (1, "accel", 1)]
+    assert end == pytest.approx(alone(ks[0], TABLE, 19.2)[("cpu", 3)] + alone(ks[1], TABLE, 19.2)[("accel", 1)])
+
+#every kernel of every workload runs exactly once, and nothing finishes before its longest path
+def test_gchill_finishes_every_workload():
+    for path in glob.glob("data/workloads/*.json"):
+        kernels = load(path).kernels
+        end, started = run(kernels)
+        assert sorted(kid for kid, _, _ in started) == sorted(k.id for k in kernels)
+        times = {k.id: alone(k, TABLE, 19.2) for k in kernels}
+        assert end >= max(upward_rank(kernels, {kid: min(t.values()) for kid, t in times.items()}).values()) - 1e-3
+
+#same gemm on the accelerator (132 GB/s) and on 1 core (2.9 GB/s): the core is served first
+def test_gchill_bw_order():
+    ks = (Kernel(0, "gemm", GEMM), Kernel(1, "gemm", GEMM))
+    view = View(ks, TABLE)
+    view.start(ks[0], "accel", 1)
+    view.start(ks[1], "cpu", 1)
+    assert Gchill().bw_order(view) == [1, 0]

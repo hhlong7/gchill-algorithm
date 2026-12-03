@@ -7,7 +7,7 @@ unit in ns, gb/s for bandwidth
 
 """
 
-from table.table import shape_key
+from table.table import shape_key, lookup
 from workloads.format import topological
 
 RESOURCES = [("cpu", 1), ("cpu", 2), ("cpu", 3), ("cpu", 4), ("accel", 1)]
@@ -124,4 +124,45 @@ def dispatch(ready, times, nbytes, now, busy_cores, accel_busy, n_cores=4):
                 accel_free = False
     return [tuple(p) for p in widen(picks, times, free_cores)]
 
+def bw_order(demands):
+    return sorted(demands, key=lambda kid:(demands[kid], kid))
+#sort func goes thru the kernel ids and compares them by demand, id.
+#who the dram provide first
+
+
+#the scheduler itself: reads the view (sim/view.py), calls the functions above, returns what to start now
+class Gchill:
+    #once, before anything runs: everything that doesn't change during the run
+    def on_submit(self, kernels, view):
+        self.times = {k.id: alone(k, view.table, view.peak_bw) for k in kernels}
+        self.nbytes = {k.id: traffic(k, view.table) for k in kernels}
+        self.rank = upward_rank(kernels, {kid: t[fastest(t)] for kid, t in self.times.items()})
+        self.ready = []
+
+    #a kernel whose parents are all done
+    def on_queued(self, kernel, view):
+        self.ready.append(kernel.id)
+
+    #after every arrival and finish -> [(kernel, resource, cores)] to start now
+    def pick(self, view):
+        busy_cores, accel_busy = [], None
+        for kid, r in view.running.items():
+            end = view.now + r.left * self.times[kid][(r.resource, r.cores)]
+            if r.resource == "cpu":
+                busy_cores += [end] * r.cores
+            else:
+                accel_busy = end
+        self.ready.sort(key=lambda kid: (-self.rank[kid], kid))
+        picks = dispatch(self.ready, self.times, self.nbytes, view.now, busy_cores, accel_busy, view.n_cores)
+        for kid, _, _ in picks:
+            self.ready.remove(kid)
+        return [(view.by_id[kid], resource, cores) for kid, resource, cores in picks]
+
+    #the running kernels, in the order the arbiter serves them
+    def bw_order(self, view):
+        demands = {}
+        for kid, r in view.running.items():
+            compute_ns, dram_bytes = lookup(view.table, r.kernel, r.resource, r.cores)
+            demands[kid] = dram_bytes / compute_ns
+        return bw_order(demands)
 
