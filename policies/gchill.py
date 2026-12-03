@@ -66,13 +66,15 @@ def traffic(kernel, table):
 #where a ready kernel goes
 #at = when each resource is free, free = is it free now
 #its fastest resource, or the other one if that is free now, finishes it sooner, and moves no more bytes
+#the cpu is judged on the best core count that is free now, and a kernel that switches to it gets those cores
 def choose(times, nbytes, at, free):
     planned = fastest(times)[0]
     other = "accel" if planned == "cpu" else "cpu"
-    finish = {r: at[r] + times[(r, 1)] for r in nbytes}
+    cores = {r: min((c for res, c in times if res == r and c <= max(free[r], 1)), key=lambda c: times[(r, c)]) for r in nbytes}
+    finish = {r: at[r] + times[(r, cores[r])] for r in nbytes}
     if other in finish and free[other] and finish[other] < finish[planned] and nbytes[other] <= nbytes[planned]:
-        return other, finish[other]
-    return planned, finish[planned]
+        return other, cores[other], finish[other]
+    return planned, 1, at[planned] + times[(planned, 1)]
 
 
 #hand the cores that are still free to the cpu picks that save the most time per extra core
@@ -111,12 +113,12 @@ def dispatch(ready, times, nbytes, now, busy_cores, accel_busy, n_cores=4):
     for kid in ready:
         if free_cores == 0 and not accel_free:
             break
-        resource, finish = choose(times[kid], nbytes[kid], {"cpu": core_at[0], "accel": accel_at}, {"cpu": free_cores > 0, "accel": accel_free})
+        resource, cores, finish = choose(times[kid], nbytes[kid], {"cpu": core_at[0], "accel": accel_at}, {"cpu": free_cores, "accel": int(accel_free)})
         if resource == "cpu":
-            core_at = sorted([finish] + core_at[1:]) #the core that is free first is booked until then
+            core_at = sorted([finish] * cores + core_at[cores:]) #the cores that are free first are booked until then
             if free_cores > 0:
-                picks.append([kid, "cpu", 1])
-                free_cores -= 1
+                picks.append([kid, "cpu", cores])
+                free_cores -= cores
         else:
             accel_at = finish
             if accel_free:

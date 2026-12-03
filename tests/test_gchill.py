@@ -41,9 +41,17 @@ def test_the_whole_suite():
 #the accelerator is fastest (5) but busy until 20. a free core finishes at 10, but only if it moves no more bytes
 def test_switch_only_if_it_moves_no_more_bytes():
     times = {("cpu", 1): 10, ("accel", 1): 5}
-    at, free = {"cpu": 0, "accel": 20}, {"cpu": True, "accel": False}
-    assert choose(times, {"cpu": 100, "accel": 100}, at, free) == ("cpu", 10)
-    assert choose(times, {"cpu": 101, "accel": 100}, at, free) == ("accel", 25)
+    at, free = {"cpu": 0, "accel": 20}, {"cpu": 1, "accel": 0}
+    assert choose(times, {"cpu": 100, "accel": 100}, at, free) == ("cpu", 1, 10)
+    assert choose(times, {"cpu": 101, "accel": 100}, at, free) == ("accel", 1, 25)
+
+#the accelerator would finish at 25. 4 free cores finish at 12, 1 free core only at 40
+def test_the_cpu_is_judged_on_the_free_cores():
+    times, nbytes = {("cpu", 1): 40, ("cpu", 4): 12, ("accel", 1): 5}, {"cpu": 1, "accel": 6}
+    at = {"cpu": 0, "accel": 20}
+    assert choose(times, nbytes, at, {"cpu": 4, "accel": 0}) == ("cpu", 4, 12)
+    assert choose(times, nbytes, at, {"cpu": 1, "accel": 0}) == ("accel", 1, 25)
+    assert dispatch([0], {0: times}, {0: nbytes}, 0, [], 20) == [(0, "cpu", 4)]
 
 #kernel 1 saves 6 with a 2nd core, kernel 2 only 1. then kernel 1 gains nothing from a 3rd
 def test_widen_gives_cores_to_who_gains_most():
