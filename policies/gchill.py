@@ -1,4 +1,11 @@
+from table.table import shape_key, lookup
+from workloads.format import topological
+
+RESOURCES = [("cpu", 1), ("cpu", 2), ("cpu", 3), ("cpu", 4), ("accel", 1)]
+
 """
+the plan is:
+
 gchill algo, where it all started, functionalities
 -alone: how long a kernel takes on everything it can run on, with the dram to itself
 -fastest: where it should go, what resource, and how many cores if cpu
@@ -7,14 +14,51 @@ unit in ns, gb/s for bandwidth
 
 """
 
-from table.table import shape_key, lookup
-from workloads.format import topological
+"""
+=>
+alone(kernel): for every (resource, cores) in kernel table:
+    time = the longer of its compute time and its bytes / peak dram bw
 
-RESOURCES = [("cpu", 1), ("cpu", 2), ("cpu", 3), ("cpu", 4), ("accel", 1)]
+fastest(times): the (resource, cores) with the smallest time
+
+traffic(kernel): the bytes it mv on the cpu and on the accl
+
+upward rank(kernels): from the last kernel back to the first:
+    rank = its fastest time + the biggest rank of its kid
+
+choose(kernel): where one ready kernel goes
+    planned = its fastest resource, other = the other
+    judge the cpu on the best core count that is free now
+    if other is free now and finishes it sooner and mv no more bytes:
+        go to other, with those cores
+    else:
+        stay with planned (wait if busy)
+
+dispatch(ready kernels): one decision 
+    for each ready kernel, highest rank first:
+        stop if nothing is free
+        choose its resource
+        book that resource until the kernel would finish, so the next kernels see the queeue
+        if the resource is free now: add the kernel to the picks
+    give the cores that are left to the picks (widen func)
+
+widen(picks): while there are free cores:
+    find the cpu pick that saves the most time per extra core (at least 1% of its time (min gain))
+    none then: stop, else give it those cores
+
+bw order(running k): the smallest bw demand first
 
 
-#{(resrouce, cores): ns}, only the choices the kernel table has a row for
-#a kernel takes the longer of its comptute and moving its bytes at peak bandwidth
+the algo it self:
+
+class:
+    submit: work out times, bytes and ranks once
+    queue: add the kernel to the ready list
+    pick: work out when each busy resource is free, sort ready by rank, dispatch
+
+"""
+
+
 def alone(kernel, table, peak):
     times = {}
     for resource, cores in RESOURCES:
@@ -37,19 +81,6 @@ def upward_rank(kernels, ns):
         rank[kid] = ns[kid] + max((rank[c] for c in children[kid]), default=0.0)
     return rank
 
-"""
-eg:
-    0 (5)
-   /     \
-1 (10)  2 (20)
-        /
-    3 (1)
-
-Kernel 3 has no children, so its rank is 1.
-Kernel 1 is 10 + 1 = 11, and kernel 2 is 20 + 1 = 21.
-Kernel 0 is 5 + 21 = 26, taking its bigger child.
-    
-"""
 
 MIN_GAIN = 0.01 #extra cores have to save at least 1% of a kernel's time
 
@@ -63,10 +94,6 @@ def traffic(kernel, table):
             out[resource] = row["dram_bytes"]
     return out
 
-#where a ready kernel goes
-#at = when each resource is free, free = is it free now
-#its fastest resource, or the other one if that is free now, finishes it sooner, and moves no more bytes
-#the cpu is judged on the best core count that is free now, and a kernel that switches to it gets those cores
 def choose(times, nbytes, at, free):
     planned = fastest(times)[0]
     other = "accel" if planned == "cpu" else "cpu"
@@ -77,8 +104,6 @@ def choose(times, nbytes, at, free):
     return planned, 1, at[planned] + times[(planned, 1)]
 
 
-#hand the cores that are still free to the cpu picks that save the most time per extra core
-#looks past the next core too: a kernel can be slower on 3 cores than on 2, and faster again on 4
 def widen(picks, times, free_cores):
     while free_cores > 0:
         best, most = None, 0.0
@@ -131,21 +156,17 @@ def bw_order(demands):
 #sort func goes thru the kernel ids and compares them by demand, id.
 #who the dram provide first
 
-
-#the scheduler itself: reads the view (sim/view.py), calls the functions above, returns what to start now
 class Gchill:
-    #once, before anything runs: everything that doesn't change during the run
+
     def on_submit(self, kernels, view):
         self.times = {k.id: alone(k, view.table, view.peak_bw) for k in kernels}
         self.nbytes = {k.id: traffic(k, view.table) for k in kernels}
         self.rank = upward_rank(kernels, {kid: t[fastest(t)] for kid, t in self.times.items()})
         self.ready = []
 
-    #a kernel whose parents are all done
     def on_queued(self, kernel, view):
         self.ready.append(kernel.id)
 
-    #after every arrival and finish -> [(kernel, resource, cores)] to start now
     def pick(self, view):
         busy_cores, accel_busy = [], None
         for kid, r in view.running.items():
@@ -160,7 +181,6 @@ class Gchill:
             self.ready.remove(kid)
         return [(view.by_id[kid], resource, cores) for kid, resource, cores in picks]
 
-    #the running kernels, in the order the arbiter serves them
     def bw_order(self, view):
         demands = {}
         for kid, r in view.running.items():
