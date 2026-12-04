@@ -41,7 +41,7 @@ def same_schedule(ran, ref):
 
 
 #phase 5: with unlimited dram, simgrid and the plain python replay give the same schedule
-@pytest.mark.parametrize("policy", ["fifo", "heft", "gchill", "multiheft"])
+@pytest.mark.parametrize("policy", ["fifo", "heft", "eshcs", "gchill", "multiheft"])
 def test_simgrid_equals_replay(policy):
     got = run_many(simulate, [(w, policy, "unlimited") for w in WORKLOADS], workers=4)
     for w, (row, ran) in zip(WORKLOADS, got):
