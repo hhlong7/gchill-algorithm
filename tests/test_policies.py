@@ -1,11 +1,9 @@
-import csv
 import glob
 import pytest
-from backend.fresh import run_many
 from dram.arbiter import allocate_priority
-from dram.loss_curve import CHANNELS, PATH, delivered, delivered_fraction, fit_s
-from policies.gchill import Gchill, alone, bw_order, choose, dispatch, fastest, traffic, upward_rank, widen
-from policies.multiheft import MultiHeft, plan, slot
+from dram.loss_curve import CHANNELS, delivered_fraction
+from policies.gchill import Gchill, alone, choose, dispatch, fastest, upward_rank, widen
+from policies.multiheft import plan, slot
 from policies.variants import FairDram, NoBytes, NoRank, NoSwitch, OneCore
 from sim.view import View
 from table import table
@@ -16,28 +14,6 @@ GEMM = {"m": 256, "n": 256, "k": 256}
 FFN = ("gemm", {"m": 128, "n": 768, "k": 3072}) #bert's big gemm: the accelerator moves 6x the cpu's bytes
 ATT = ("bgemm", {"b": 12, "m": 128, "n": 128, "k": 64}) #bert's attention: the cpu moves more bytes
 POTRF = ("potrf", {"b": 256})
-
-#run a whole dag on the view. no dram sharing here: every kernel just takes its time alone
-def run(kernels, policy=None):
-    view, policy, done, started = View(kernels, TABLE), policy or Gchill(), set(), []
-    policy.on_submit(kernels, view)
-    waiting = list(kernels)
-    while len(done) < len(kernels):
-        for k in [k for k in waiting if done.issuperset(k.deps)]:
-            waiting.remove(k)
-            policy.on_queued(k, view)
-        for k, resource, cores in policy.pick(view):
-            view.start(k, resource, cores) #raises if the resource isn't free
-            started.append((k.id, resource, cores))
-        time = {kid: alone(r.kernel, TABLE, view.peak_bw)[(r.resource, r.cores)] for kid, r in view.running.items()}
-        step = min(r.left * time[kid] for kid, r in view.running.items())
-        view.now += step
-        for kid, r in list(view.running.items()):
-            r.left -= step / time[kid]
-            if r.left < 1e-9:
-                view.finish(kid)
-                done.add(kid)
-    return view.now, started
 
 
 #gchill
