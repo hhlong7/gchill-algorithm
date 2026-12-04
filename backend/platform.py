@@ -58,3 +58,7 @@ class Platform:
         ex = this_actor.exec_init(hosts, flops, comm)
         ex.start()
         return ex
+
+    def set_share(self, hosts, bytes_per_s):
+        for host in hosts:
+            Link.by_name("link-" + host.name).set_bandwidth(bytes_per_s / len(hosts))

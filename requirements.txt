@@ -6,3 +6,5 @@ scalesim
 torch
 torchvision
 transformers
+scipy
+anrg.saga
