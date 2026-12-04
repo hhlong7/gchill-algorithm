@@ -5,11 +5,13 @@ policy name -> class. runs pass a policy by name, because a simulation runs in i
 
 from policies.fifo import Fifo
 from policies.gchill import Gchill
+from policies.heft import Heft
 from policies.multiheft import MultiHeft
 from policies.variants import FairDram, NoBytes, NoRank, NoSwitch, OneCore
 
 POLICIES = {
     "fifo": Fifo,
+    "heft": Heft,
     "multiheft": MultiHeft,
     "gchill": Gchill,
     "gchill_norank": NoRank,
