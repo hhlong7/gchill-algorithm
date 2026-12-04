@@ -22,7 +22,7 @@ from workloads.size import min_bytes
 
 IMAGE = "gchill-gem5"
 SRC = "table/cpu_kernels.c"
-SE = "spikes/gem5_se.py"
+SE = "table/gem5_se.py"
 BIN = "results/gem5/cpu_kernels"
 OUT = "results/gem5/table"
 CORES = (1, 2, 3, 4)
