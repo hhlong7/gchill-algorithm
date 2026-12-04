@@ -1,17 +1,6 @@
-"""
-workload file format: one json file per dag, the same for every source (torch.fx, chameleon, stg)
-
-{ "name": "cholesky_4x128", "source": "chameleon", "dtype_bytes": 4,
-  "kernels": [ {"id": 0, "type": "potrf", "shape": {"b": 128}, "deps": [], "arrival_ns": 0.0},
-               {"id": 1, "type": "trsm", "shape": {"m": 128, "n": 128}, "deps": [0], "arrival_ns": 0.0} ] }
-
-only the dag: what each kernel is and what it waits for. how long a kernel takes comes from the kernel
-table and when it ran comes from the simulator, so neither is stored here
-getrf: lu of one b x b tile, no pivoting
-"""
-
 import json
 from dataclasses import dataclass
+
 
 #kernel type -> the shape keys it needs to look up its cost
 #gemm: (m x k) @ (k x n), same letters as scale-sim. potrf: one b x b tile. trsm: m x m triangle,
@@ -27,6 +16,38 @@ SHAPES = {
     "reduce": ("n",),
 }
 
+
+"""
+workload file format: one json file per dag, the same for every source (torch.fx, chameleon, stg)
+
+{ "name": "cholesky_4x128", "source": "chameleon", "dtype_bytes": 4, "kernels": [ {"id": 0, "type": "potrf", "shape": {"b": 128}, "deps": [], "arrival_ns": 0.0}, {"id": 1, "type": "trsm", "shape": {"m": 128, "n": 128}, "deps": [0], "arrival_ns": 0.0} ] }
+
+only the dag: what each kernel is and what it waits for. how long a kernel takes comes from the kernel
+table and when it ran comes from the simulator, so neither is stored here
+getrf: lu of one b x b tile, no pivoting
+
+"""
+
+"""
+=>
+kernel: id, type, shape, deps (the kernels it waits for), arrival time
+workload: name, source, bytes per number, kernels
+
+topological(kernels): an order where parents come first
+    while kernels are left:
+        take every kernel that waits for nothing
+        none: there is a cycle, error
+        add them to the order, the others stop waiting for them
+
+validate(workload): error on the first broken rule
+    precision is 2 or 4 bytes
+    each kernel: known type, the right shape keys, positive sizes, deps that exist, arrival >= 0
+
+load(path): read the json, make the kernels, validate
+
+save(workload, path): validate, write the json
+
+"""
 
 @dataclass(frozen=True)
 class Kernel:
@@ -45,7 +66,6 @@ class Workload:
     kernels: tuple
 
 
-#kernel ids so every kernel comes after its deps. raises if there is a cycle
 def topological(kernels):
     left = {k.id: set(k.deps) for k in kernels}
     order = []
@@ -61,7 +81,6 @@ def topological(kernels):
     return order
 
 
-#every rule a workload must follow, raises ValueError on the first one broken
 def validate(w):
     if w.dtype_bytes not in (2, 4):
         raise ValueError(f"dtype_bytes {w.dtype_bytes} must be 2 (bf16) or 4 (fp32)")

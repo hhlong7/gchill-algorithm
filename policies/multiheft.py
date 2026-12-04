@@ -1,3 +1,5 @@
+from policies.gchill import alone, upward_rank
+
 """
 this is heft running on multicore (moldable), can give a cpu kernel 2, 3, or 4 cores
 -plans the whole dag once, before anything runs, and never changes the plan
@@ -7,10 +9,32 @@ this is heft running on multicore (moldable), can give a cpu kernel 2, 3, or 4 c
 
 """
 
-from policies.gchill import alone, upward_rank
+"""
+=>
+slot(lanes, n, ready, ns): the earliest time n lanes are free together for ns
+    times to try = the ready time, and every moment a planned kernel ends after it
+    for each of them, earliest first:
+        if n lanes are free from there for ns:
+            return the time and those lanes
 
-#the earliest start >= raedy where n of the lanes are free for ns
-#busy = {lane: [(start, end)]} the start is the ready time, or the moment another kernel ends
+plan(kernels): before anything runs
+    rank every kernel (upward rank on its avg time)
+    for each kernel, highest rank first:
+        ready = when its last parent ends in the plan 
+            for each (resource, cores) it can use:
+                find the earliest slot, its end = start + time
+            keep the choice that ends first, and book its lanes
+
+class mheft:
+    submit: make the plan, then one queue per lane in planned order
+    queue: add the kernel to the ready list
+    pick: for each ready kernel:
+        if it is first in line on all its lanes and none of them is busy:
+            start it
+
+"""
+
+
 def slot(busy, lanes, n, ready, ns):
     later = {lane: [(s, e) for s, e in busy[lane] if e > ready] for lane in lanes}
     for t in sorted({ready} | {e for planned in later.values() for _, e in planned}):
@@ -36,7 +60,6 @@ def plan(kernels, times, n_cores=4):
             busy[lane].append((best[2], best[3]))
     return out
 
-
 class MultiHeft:
     def on_submit(self, kernels, view):
         self.plan = plan(kernels, {k.id: alone(k, view.table, view.peak_bw) for k in kernels}, view.n_cores)
@@ -61,5 +84,3 @@ class MultiHeft:
                 self.ready.remove(kid)
                 picks.append((view.by_id[kid], resource, len(lanes)))
         return picks
-
-    

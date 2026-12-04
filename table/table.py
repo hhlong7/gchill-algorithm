@@ -1,3 +1,12 @@
+import csv
+import glob
+import hashlib
+import os
+from workloads.format import load as load_workload
+
+PATH = "data/kernel_table.csv"
+COLUMNS = ["type", "shape", "resource", "cores", "compute_ns", "dram_bytes", "source"]
+
 """
 the kernel table (B2): (type, shape, resource, cores) -> (compute_ns, dram_bytes, source)
 - one csv, data/kernel_table.csv, one row per key; shape is written as sorted k=v pairs ("k=256;m=256;n=256")
@@ -11,14 +20,21 @@ gem5 runner would write through the same add() func
 
 """
 
-import csv
-import glob
-import hashlib
-import os
-from workloads.format import load as load_workload
+"""
+=>
+shape key(shape): func so a shape can be a key
 
-PATH = "data/kernel_table.csv"
-COLUMNS = ["type", "shape", "resource", "cores", "compute_ns", "dram_bytes", "source"]
+config hash(files): a short code that changes when one of the files changes
+
+distinct(folders): go thru every workload, keep each different type, shape once
+
+load(path): read the cs, output {(type, shape, resource, cores): row}
+
+add(rows, path): load the table, put the new rows in (same key = replaced), write it back sorted
+
+lookup(table, kernel, resource, cores): find the row, return (compute ns, dram bytes)
+
+"""
 
 def shape_key(shape):
     return ";".join(f"{k}={shape[k]}" for k in sorted(shape))

@@ -1,13 +1,24 @@
+from policies.gchill import Gchill, fastest, upward_rank
+
 """
-gchill with one part switched off, to see what each part is worth (variants)
-- NoRank: kernels go in the order they became ready, not most critical first
-- NoSwitch: a kernel always waits for its fastest resource
-- NoBytes: it may switch even if that moves more dram bytes
-- OneCore: every cpu kernel runs on 1 core
-- FairDram: no dram order of its own, so the dram is shared fairly like for the other policies
+gchill with one part switched off, to see what part is important
+-no rank: kernels go in the order they became ready, not most critical first
+-no switch: a kernel always waits for its fastest resource
+-no bytes: it may switch even if that moves more dram bytes
+-one core only: every cpu kernel runs on 1 core
+-fair dram: no dram order of its own, so the dram is shared fairly like for the other policies
+
 """
 
-from policies.gchill import Gchill, fastest, upward_rank
+"""
+=>
+no rank: rank = the order kernels became ready (0, -1, -2, ..)
+no switch: keep only the bytes of the fastest resource, so choose has no other one to go to
+no bytes: set all bytes to 0, so a switch never mv more
+one core: keep only the 1 core time, then rank again
+fair dram: no bw order, so the loop shares the dram fairly
+
+"""
 
 class NoRank(Gchill):
     def on_submit(self, kernels, view):

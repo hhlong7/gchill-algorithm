@@ -1,17 +1,7 @@
-"""
-mix builder: several workloads -> one workload, each part a separate request
-- each part's kernel ids move past the previous parts' so they stay unique; its deps move with them
-- every kernel of a part is released at the part's arrival time (plus its own arrival_ns, if it had one)
-- parts never wait on each other: they only compete for the cores, the accelerator and dram
-the mixes saved here all arrive at 0 (most contention). staggered arrivals get picked in the experiments,
-once the kernel table gives real kernel times to space them by
-run from the repo root: python -m workloads.mix
-"""
-
 from dataclasses import replace
 from workloads.format import Workload, load, save, validate
 
-#mix name -> the workloads in data/workloads it is made of, all arriving at 0
+#mix name, the workloads in data/workloads it is made of, all arriving at 0
 SUITE = {
     "mix_resnet50_bert_b1": ["resnet50_b1", "bert_base_s128_b1"],
     "mix_2resnet50_2bert_b1": ["resnet50_b1", "resnet50_b1", "bert_base_s128_b1", "bert_base_s128_b1"],
@@ -25,8 +15,18 @@ HELDOUT = {
     "mix_vit_cholesky_lu": ["vit_b16_b1", "cholesky_12x384", "lu_10x384"],
 }
 
+"""
+=>
+mix(names, parts): parts = [(workload, when it arrives)]
+    error if the parts have diff precisions
+    for each part:
+        give its kernel new ids after the ones already there
+        change their deps to the new ids
+        add the part's arrival time to their arrival times
+    put all k in one workload and validate it
 
-#parts: list of (workload, arrival_ns) -> one workload with every part's kernels
+"""
+
 def mix(name, parts):
     if len({w.dtype_bytes for w, _ in parts}) != 1:
         raise ValueError("all parts need the same dtype_bytes")

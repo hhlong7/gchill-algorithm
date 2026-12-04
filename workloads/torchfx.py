@@ -1,18 +1,3 @@
-"""
-torch.fx importer: an open model's real operator graph -> a workload
-- torch.export traces the model down to aten operators (works for torchvision and hugging face models
-  alike) and runs fake tensors through it, so every node knows its output shape
-- conv2d -> gemm by im2col: m = batch x out h x out w, k = in channels x kernel h x kernel w, n = out channels
-- linear -> gemm: m = all leading dims, k = in features, n = out features
-- attention -> bgemm (q @ k^T, one per batch x head) -> softmax -> bgemm (p @ v)
-- batchnorm, layernorm, relu, gelu, tanh, add, embedding lookup -> elementwise over the output
-- pooling -> reduce over the input
-- views, transposes, slices, dropout (eval) and integer / bool index and mask ops move no data: skipped,
-  their users wait for what they waited for
-anything else raises, so a new model never gets silently wrong kernels
-run from the repo root: python -m workloads.torchfx
-"""
-
 import math
 import os
 import torch
@@ -26,20 +11,38 @@ NO_DATA = {aten.view.default, aten.reshape.default, aten.flatten.using_ints, ate
 ATTENTION = aten.scaled_dot_product_attention.default
 
 
+"""
+=> kernel of(op): what one op of the model becomes
+    moves no data(view, reshape, masks, etc): nothing
+    conv2d or linear => gemm
+    relu, add, norm, etc => elementwise
+    pooling: reduce
+    else: error
+
+import model(model, example input):
+    let torch trace the model to a graph of op
+    for each op in the graph:
+        deps = the kernels its inputs wait for
+        attention: add bgemm (scores), elementwise (softmax), bgemm (results)
+        it has a kernel: add it, whoever use this op waits for that k
+        it has none: whoever use it waits for what it wait for
+    return the workload
+
+
+"""
+
+
 def shape(node):
     return tuple(node.meta["val"].shape)
 
-
 def numel(node):
     return math.prod(shape(node))
-
 
 #index and mask tensors (positions, token types, attention masks) are not compute
 def is_index(node):
     return not node.meta["val"].dtype.is_floating_point
 
 
-#one aten node -> (kernel type, shape), or None if it moves no data
 def kernel_of(node):
     t = node.target
     if t in NO_DATA or is_index(node):
@@ -61,7 +64,6 @@ def kernel_of(node):
     raise NotImplementedError(f"{node.name}: {t} has no kernel mapping")
 
 
-#trace the model on one example input, one kernel per operator, deps from the graph's edges
 def import_model(model, example, name, dtype_bytes=4):
     graph = torch.export.export(model.eval(), (example,)).graph_module.graph
     waits_for = {} #aten node -> the kernel ids a user of it has to wait for

@@ -1,21 +1,9 @@
-"""
-chameleon importer: the task graph starpu really built for a chameleon tiled factorization -> a workload
-- chameleon (on starpu) runs the factorization; starpu's fxt trace, turned into tasks.rec by
-  starpu_fxt_tool, lists every task: its codelet name, its tiles, and the tasks it waited for
-- tasks.rec: records split by blank lines, one "Key: value" per line. real kernels have a Model line and
-  are numbered in SubmitOrder; starpu's own control tasks (data acquire, sync) have none: skipped, a task
-  that waited on one waits for what it waited for (job ids are not in order, so this follows the links)
-- deps on tasks outside the trace (matrix generation before tracing started) are dropped
-- every tile must be b x b (matrix size a multiple of the tile size), so each kernel's shape is b
-run from the repo root: python -m workloads.chameleon (reads data/chameleon/*.rec)
-"""
-
 import glob
 import os
 import re
 from workloads.format import Kernel, Workload, save
 
-#codelet name without its precision letter -> (kernel type, shape keys that are all b)
+
 KERNELS = {
     "potrf": ("potrf", ("b",)),
     "trsm": ("trsm", ("m", "n")),
@@ -23,7 +11,28 @@ KERNELS = {
     "gemm": ("gemm", ("m", "n", "k")),
     "getrf_nopiv": ("getrf", ("b",)),
 }
-DTYPE_BYTES = {"s": 4} #fp32 traces only: the format has no fp64
+DTYPE_BYTES = {"s": 4}
+
+"""
+=>
+records(text): split the trace at blank lines, each block to {key: v}, keep the ones with a job id
+
+kernel of(task): what one task becomes
+    split its name into precision and codelet, error if dont know it
+    error if its tiles arent all the same sq sz b
+    return the kernel type, with every size = b
+
+load rec(path): one trace to a workload
+    real tasks = the ones with a model line, numbered in the order they were submitted
+    wait for(task): for each task it depends on:
+        real: a parent
+        one of starpu's control task: follow it to the tasks it waits for
+        not in the trrace: ignore
+    for each real task:
+        make its kernel with its parent
+    error if the precisions are mixed
+
+"""
 
 
 def records(text):

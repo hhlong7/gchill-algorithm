@@ -1,20 +1,30 @@
-"""
-how much data each kernel has to move at least (inputs read once, output written once) and how a whole
-workload compares to the llc. only for sizing the suite: the real dram bytes come from gem5 / scale-sim
-- gemm: a (m x k) + b (k x n) + c (m x n)
-- potrf: reads and writes its b x b tile
-- trsm: the m x m triangle + the m x n right hand side read and written
-- syrk: a (n x k) + c (n x n) read and written
-- elementwise: n in + n out (an add reads 2 inputs: an underestimate, fine for sizing)
-- reduce: n in, the small output ignored
-getrf: reads and writes its b x b tile
-run from the repo root: python -m workloads.size
-"""
-
 import glob
 from workloads.format import load
 
 LLC_BYTES = 12 * 2**20
+
+"""
+how much data each kernel has to move at least (inputs read once, output written once) and how a whole
+workload compares to the llc. only for sizing the suite: the real dram bytes come from gem5 / scale-sim
+-gemm: a (m x k) + b (k x n) + c (m x n)
+-potrf: reads and writes its b x b tile
+-trsm: the m x m triangle + the m x n right hand side read and written
+-syrk: a (n x k) + c (n x n) read and written
+-elementwise: n in + n out (an add reads 2 inputs: an underestimate, fine for sizing)
+-reduce: n in, the small output ignored
+getrf: reads and writes its b x b tile
+run from the repo root: python -m workloads.size
+"""
+
+"""
+=>
+min bytes(kernel): count the numbers it has to rd n wr once, times the bytes per number
+
+report(workload): min bytes of every k, then
+    the total, the largest one, how many are bigger than the llc, and the total compared to the llc
+
+"""
+
 
 
 def min_bytes(kernel, dtype_bytes):

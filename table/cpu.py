@@ -1,17 +1,3 @@
-"""
-cpu rows of the kernel table from gem5 (B2): openblas kernels (table/cpu_kernels.c) on neoverse v2 cores in se mode
-- every kernel type in the suite gets cpu rows (gemm and bgemm too: a policy may put them on the cpu)
-- compute_ns: ideal memory (zero latency, unlimited bandwidth) at 1..4 cores, so only compute is timed;
-  inputs start warm (no cache scrub, see table/cpu_kernels.c).
-  elementwise and reduce are single-thread loops: 1 core only
-- dram_bytes: 1 core, 12 MiB llc + ddr4-2400, cold caches: what the kernel reads and writes + the dirty lines
-  written back after it. the same bytes for every core count
-- each run's gem5 output stays in results/gem5/table/<run>/; a run whose run.log says ok is not run again
-- WORKERS gem5 runs at a time (one gem5 uses one cpu; the colima vm has 8)
-checks: every run prints ok; time >= flops / (cores x 32 flop/cycle x 3 GHz); bytes >= workloads.size.min_bytes
-run from the repo root: python -m table.cpu
-
-"""
 import os
 import subprocess
 import time
@@ -19,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from table import table
 from workloads.size import min_bytes
+
 
 IMAGE = "gchill-gem5"
 SRC = "table/cpu_kernels.c"
@@ -32,7 +19,31 @@ DIMS = {"gemm": "mnk", "bgemm": "bmnk", "potrf": "b", "getrf": "b", "trsm": "mn"
 WORKERS = 6
 PEAK = 32 * 3e9 #flop/s per core: 4 x 128-bit fma pipes at 3 GHz
 
-#run a command in the image with the repo at /repo (as you, so results/ stays yours) and gem5 at /gem5
+"""
+=>
+docker(): run a cmd in the gem5 image
+
+build(): compile cpu_kernel.c in the image
+stat_blocks(path): read gem5 stats file, return one {name: val} per part
+flops(kernel): how mamy calc it needs, only to check time
+
+run(kernel, cores, mem): one gem5 run
+    if its log alr say ok then skip
+    else: run it, save log, error if didnt finish
+    return its stats
+
+rows():
+    build, then list the runs
+        every kernel on 1 t o 4 with ideal mem, to see time
+        every k on 1 core with real dram, to see its bytes
+    6 runs at a time
+    for each kernel and core count:
+        check it isnt faster or smaller than possible
+        make row
+
+"""
+
+
 def docker(*cmd):
     return subprocess.run(["docker", "run", "--rm", "-u", f"{os.getuid()}:{os.getgid()}",
                            "-v", f"{os.getcwd()}:/repo", "-v", f"{os.path.realpath('tools/gem5')}:/gem5:ro",
@@ -43,7 +54,6 @@ def build():
     docker("gcc", "-O2", "-static", "-I/opt/openblas/include", SRC, "-o", BIN, "/opt/openblas/lib/libopenblas.a",
            "-lgfortran", "-lpthread", "-lm")
 
-#stats.txt -> one {stat name: value} per dump
 def stat_blocks(path):
     blocks = []
     for line in open(path):
@@ -59,7 +69,7 @@ def flops(t, s):
             "potrf": lambda: s["b"] ** 3 / 3, "getrf": lambda: 2 * s["b"] ** 3 / 3, "trsm": lambda: s["m"] ** 2 * s["n"],
             "syrk": lambda: s["n"] ** 2 * s["k"], "elementwise": lambda: s["n"], "reduce": lambda: s["n"]}[t]()
 
-#one gem5 run -> its stats blocks (1 = the kernel, 2 = the write-back after it in ddr runs)
+
 def run(t, s, cores, mem):
     dims = [str(s[d]) for d in DIMS[t]]
     out = f"{OUT}/{t}_{'_'.join(dims)}_c{cores}_{mem}"
@@ -73,6 +83,7 @@ def run(t, s, cores, mem):
         assert f"{t} ok" in r.stdout, f"{out} did not finish, see {log}"
         print(f"  {out}: {time.time() - start:.0f} s", flush=True)
     return stat_blocks(f"{out}/stats.txt")
+
 
 def rows():
     build()

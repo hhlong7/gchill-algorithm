@@ -1,3 +1,6 @@
+from dataclasses import dataclass, field
+from workloads.format import Kernel
+
 """
 the interface for the policy scheduler to look at the backend
 -everythign that the policy needs to know
@@ -7,10 +10,23 @@ the interface for the policy scheduler to look at the backend
 
 """
 
-from dataclasses import dataclass, field
-from workloads.format import Kernel
+"""
+=>
+running: one running kernel = kernel, resource, cores, start time, how much is left
 
-#one kernel that is running now
+view: everything a policy may read
+    given: the kernels, the kernel table, no of cores, peak bw
+    at the start: by_id = {id: kernel}, kid = {id: the kernel that wait for it}
+    free cores = all cores - the cores of the running cpu kernel
+    accel free = no running kernel is on the accel
+
+    start(kernel, resource, cores):
+        error if it is alr running or there arent that many free
+        add it to running
+    finish(kernel id): take it out of running
+
+"""
+
 @dataclass
 class Running:
     kernel: Kernel

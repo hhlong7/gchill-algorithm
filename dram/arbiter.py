@@ -8,6 +8,20 @@ the dram arbiter (final_plan 3.6): how much dram bandwidth each running kernel g
   before it already have is not let in: it gets 0 and waits, and so does everyone after it
 """
 
+"""
+=>
+alloc priority(demands, order, peak, deliver):
+    every k  starts with 0
+    for each kernel, most important first:
+        want = what it asks for, at most peak
+        skip it if it wants nothing
+        left = what the dram delivers with one more kernel - what is alr given out
+        if nothing is left: stop
+        give it the smaller of want and left if it got less than it wants, the dram is full: stop
+    return {kernel id}
+
+"""
+
 def allocate_priority(demands, order, peak, deliver=lambda n: 1.0):
     got = {kid: 0.0 for kid in demands}
     used, n = 0.0, 0 #gb/s given out so far, kernels that got some

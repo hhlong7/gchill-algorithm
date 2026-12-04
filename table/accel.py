@@ -1,19 +1,3 @@
-"""
-accelerator rows of the kernel table from scale-sim (B2)
-- array: configs/scalesim/accel.cfg (32 x 32, output stationary) at 1 GHz, fp32
-- InterfaceBandwidth CALC => no memory stalls: cycles are pure compute, simgrid adds the dram time
-- scale-sim counts 1 byte words, so dram bytes = (ifmap + filter reads + ofmap writes) x 4
-- gemm: one scale-sim layer; bgemm: b gemms back to back => b x one gemm's cycles and bytes
-- only gemm and bgemm get accel rows (open decision 3: the rest run on the cpu)
-- all shapes go in one topology file (one layer each), so scale-sim runs once
-checks: every gemm has cycles >= m n k / 1024 and bytes >= (m k + k n + m n) x 4
-
-
-- two variants (final_plan 3.8): accel.cfg (small buffers) -> data/kernel_table.csv, accel_bigsram.cfg (8x) ->
-  data/kernel_table_bigsram.csv, which starts as a copy of kernel_table.csv (same cpu rows)
-run from the repo root: python -m table.accel [--cfg configs/scalesim/accel_bigsram.cfg --out data/kernel_table_bigsram.csv]
-
-"""
 import argparse
 import configparser
 import os
@@ -29,13 +13,30 @@ CLOCK_HZ = 1e9
 DTYPE_BYTES = 4 #fp32
 PES = 32 * 32
 
+
+"""
+=>
+runn gemms(shape): write all gemms in one file, run scale sim once
+    read its report: the cycles, and the word it mv to and from dram
+    byte = word * 4
+    return (cycle, bytes) for each gemm
+
+rows(cfg):
+    take every gemm and bgemm the workloads 
+    for each one:
+        check it isnt faster or smaller than possible
+        time = cycle / 1ghz
+        make row
+
+"""
+
+
 #the reports go in a folder named after run_name in the cfg, so each variant gets its own
 def run_name(cfg):
     c = configparser.ConfigParser()
     c.read(cfg)
     return c["general"]["run_name"]
 
-#[(m, n, k)] -> [(cycles, dram bytes)] in the same order, from one scale-sim run
 def run_gemms(shapes, cfg = CFG, out=OUT):
     os.makedirs(out, exist_ok=True)
     topo = os.path.join(out, "table_gemms.csv")
