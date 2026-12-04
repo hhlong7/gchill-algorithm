@@ -5,7 +5,7 @@ from dram.loss_curve import CHANNELS, delivered_fraction
 from policies.gchill import Gchill, alone, choose, dispatch, fastest, upward_rank, widen
 from policies.multiheft import plan, slot
 from policies.variants import FairDram, NoBytes, NoRank, NoSwitch, OneCore
-from sim.view import View
+from backend.view import View
 from table import table
 from workloads.format import Kernel, load
 
