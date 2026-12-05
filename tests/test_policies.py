@@ -7,7 +7,17 @@ from policies.multiheft import plan, slot
 from policies.variants import FairDram, NoBytes, NoRank, NoSwitch, OneCore
 from backend.view import View
 from table import table
+
 from workloads.format import Kernel, load
+from backend.replay import replay
+
+import random
+from policies.heft import earliest_gap, upward_rank as heft_upward_rank
+
+from pytest import approx
+from policies.eshcs import critical_path, earliest_start, successor_rank, successors, urgency
+
+
 
 TABLE = table.load()
 GEMM = {"m": 256, "n": 256, "k": 256}
@@ -186,3 +196,108 @@ def test_single_stream_is_absolute():
     for ch in CHANNELS:
         assert 0.84 < delivered_fraction(1, ch) < 0.90
 
+
+#backend
+
+WORKLOADS = [load(p) for p in sorted(glob.glob("data/workloads/*.json"))]
+PEAK = 19.2 #GB/s, 1 channel
+
+#makespan in ms from hhlong7's loop: small accelerator, 1 channel, loss curve on (progress note 12-03)
+REFERENCE = {
+    "resnet50_b1": (60.27, 59.62), "bert_base_s128_b1": (109.91, 116.42), "cholesky_8x512": (75.80, 83.56),
+    "cholesky_16x256": (100.13, 106.98), "lu_8x512": (151.60, 168.49), "mix_resnet50_bert_b1": (154.46, 157.78),
+    "mix_2resnet50_2bert_b1": (273.56, 306.83), "mix_bert_cholesky_lu": (302.97, 333.90),
+}
+
+
+#every kernel ran once, after its deps, and no core or the accelerator ever held two kernels at once
+def check_schedule(w, ran):
+    assert sorted(ran) == sorted(k.id for k in w.kernels)
+    for k in w.kernels:
+        assert ran[k.id][2] >= k.arrival_ns
+        for d in k.deps:
+            assert ran[d][3] <= ran[k.id][2] * (1 + 1e-12), (k.id, d)
+    events = sorted([(s, 1, res, c) for res, c, s, e, _ in ran.values()] +
+                    [(e, 0, res, -c) for res, c, s, e, _ in ran.values()]) #ends before starts at the same time
+    used = {"cpu": 0, "accel": 0}
+    for _, _, res, c in events:
+        used[res] += c
+        assert used["cpu"] <= 4 and used["accel"] <= 1
+
+#the loop catches a policy that breaks the rules (checked on the replay: the loop is shared)
+class NeverPicks:
+    def on_submit(self, kernels, view): pass
+    def on_queued(self, kernel, view): pass
+    def pick(self, view): return []
+
+class PicksTwice(NeverPicks):
+    def on_submit(self, kernels, view): self.ready = []
+    def on_queued(self, kernel, view): self.ready.append(kernel)
+    def pick(self, view): return [(k, "cpu", 1) for k in self.ready] * 2
+
+def test_rule_breakers_raise():
+    w = load("data/workloads/cholesky_8x512.json")
+    with pytest.raises(RuntimeError, match="never started"):
+        replay(w, NeverPicks(), TABLE)
+    with pytest.raises((RuntimeError, ValueError)):
+        replay(w, PicksTwice(), TABLE)
+
+
+#heft
+
+PROCS = [("cpu", 0), ("cpu", 1), ("cpu", 2), ("cpu", 3), ("accel", 0)]
+
+
+#a random dag with one entry (0) and one exit (n - 1), as SAGA wants: every other kernel has a parent before it,
+#and every kernel without a child feeds the exit
+def random_dag(n, seed):
+    rng = random.Random(seed)
+    deps = {0: ()}
+    for i in range(1, n - 1):
+        deps[i] = tuple(sorted(rng.sample(range(i), rng.randint(1, min(3, i)))))
+    has_child = {d for ds in deps.values() for d in ds}
+    deps[n - 1] = tuple(i for i in range(n - 1) if i not in has_child)
+    gemm = {"m": 1, "n": 1, "k": 1}
+    return [Kernel(i, "gemm", gemm, deps[i]) for i in range(n)], [rng.uniform(1, 100) for _ in range(n)]
+
+#insertion: a short kernel fills an idle gap, a long one goes after the last slot
+def test_earliest_gap():
+    slots = [(0, 10), (30, 40)]
+    assert earliest_gap(slots, 0, 5) == 10
+    assert earliest_gap(slots, 0, 25) == 40
+    assert earliest_gap(slots, 12, 18) == 12
+    assert earliest_gap([], 7, 3) == 7
+
+def test_upward_rank():
+    ks = [Kernel(0, "gemm", {}), Kernel(1, "potrf", {}, (0,))]
+    w = {0: {**{p: 10.0 for p in PROCS[:4]}, ("accel", 0): 5.0}, 1: {p: 7.0 for p in PROCS[:4]}}
+    rank = heft_upward_rank(ks, w)
+    assert rank[1] == 7.0
+    assert rank[0] == pytest.approx((4 * 10 + 5) / 5 + 7)
+
+
+#eshcs
+
+def node(kid, deps=(), arrival_ns=0.0):
+    return Kernel(kid, "elementwise", {"n": 100 + kid}, tuple(deps), arrival_ns)
+
+#diamond 0 -> {1, 2} -> 3, plus 4 that only depends on 0. times 2, 4, 1, 3, 1 => critical path 9
+ET = {0: 2, 1: 4, 2: 1, 3: 3, 4: 1}
+
+def diamond():
+    return [node(0), node(1, [0]), node(2, [0]), node(3, [1, 2]), node(4, [0])]
+
+def test_successors():
+    assert successors(diamond()) == {0: [1, 2, 4], 1: [3], 2: [3], 3: [], 4: []}
+
+def test_successor_rank():
+    assert successor_rank(successors(diamond())) == {0: 1.0, 1: approx(1 / 3), 2: approx(1 / 3), 3: 0.0, 4: 0.0}
+
+def test_earliest_start_and_critical_path():
+    est = earliest_start(diamond(), ET)
+    assert est == {0: 0, 1: 2, 2: 2, 3: 6, 4: 2}
+    assert critical_path(est, ET) == 9
+
+def test_urgency_grows_as_time_runs_out():
+    assert urgency(1, 2, 6, now=0) == approx(0.25)
+    assert urgency(1, 2, 6, now=4) == approx(0.5)
