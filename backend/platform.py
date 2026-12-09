@@ -61,4 +61,6 @@ class Platform:
 
     def set_share(self, hosts, bytes_per_s):
         for host in hosts:
-            Link.by_name("link-" + host.name).set_bandwidth(bytes_per_s / len(hosts))
+            link = Link.by_name("link" + host.name)
+            bytes_per_host = bytes_per_s / len(hosts)
+            link.set_bandwidth(bytes_per_host)

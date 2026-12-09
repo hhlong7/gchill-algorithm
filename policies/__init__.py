@@ -1,6 +1,7 @@
 """
 policy name -> class. runs pass a policy by name, because a simulation runs in its own process
 (backend/fresh.py) and builds its policy there
+
 """
 
 from policies.fifo import Fifo
@@ -26,5 +27,9 @@ POLICIES = {
 
 #"name" or "name:setting", e.g. "eshcs:0.5" = Eshcs(0.5)
 def make_policy(name):
-    name, _, setting = name.partition(":")
-    return POLICIES[name](float(setting)) if setting else POLICIES[name]()
+    policy_name, _, setting = name.partition(":")
+    policy_class = POLICIES[policy_name]
+    if setting:
+        return policy_class(float(setting))
+    return policy_class
+
