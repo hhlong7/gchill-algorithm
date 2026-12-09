@@ -49,7 +49,7 @@ def earliest_gap(slots, ready, t):
         if start + t <= booked_start:
             return start
         start = max(start, booked_end)
-
+    return start
 
 #the whole plan, before anything runs -> {kernel id: (processor, start, end)}
 def plan(kernels, w):

@@ -31,5 +31,5 @@ def make_policy(name):
     policy_class = POLICIES[policy_name]
     if setting:
         return policy_class(float(setting))
-    return policy_class
+    return policy_class()
 

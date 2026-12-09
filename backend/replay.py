@@ -34,7 +34,7 @@ def replay(workload, policy, table, channels = 1):
 
         nxt_arrival = loop.next_arrival_ns()
         if nxt_arrival is not None:
-            event_times.append(next_arrival)
+            event_times.append(nxt_arrival)
         view.now = min(event_times)
 
         ended = [kid for kid, t in end.items() if t <= view.now]

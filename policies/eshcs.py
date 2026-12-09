@@ -190,7 +190,7 @@ class Eshcs:
                 urgent = urgency(self.et[kid], self.est[kid], self.lft[kid], view.now) >= 1.0
                 return urgent, pri[kid]
 
-            for k in sorted(self.cpu_ready, key=rank, reverse=True)[:free]:
+            for k in sorted(self.cpu_ready, key=ready_order, reverse=True)[:free]:
                 picks.append((k, "cpu", 1))
                 self.cpu_ready.remove(k)
         return picks
