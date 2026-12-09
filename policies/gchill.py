@@ -64,7 +64,9 @@ def alone(kernel, table, peak):
     for resource, cores in RESOURCES:
         row = table.get((kernel.type, shape_key(kernel.shape), resource, cores))
         if row is not None:
-            times[(resource, cores)] = max(row["compute_ns"], row["dram_bytes"] / peak)
+            compute_ns = row["compute_ns"]
+            memory_ns = row["dram_bytes"] / peak
+            times[(resource, cores)] = max(compute_ns, memory_ns)
     return times
 
 
@@ -78,7 +80,8 @@ def upward_rank(kernels, ns):
             children[d].append(k.id)
     rank = {}
     for kid in reversed(topological(kernels)):
-        rank[kid] = ns[kid] + max((rank[c] for c in children[kid]), default=0.0)
+        child_rank = max((rank[child] for child in children[kid]), default=0.0)
+        rank[kid] = ns[kid] + child_rank
     return rank
 
 
@@ -97,10 +100,17 @@ def traffic(kernel, table):
 def choose(times, nbytes, at, free):
     planned = fastest(times)[0]
     other = "accel" if planned == "cpu" else "cpu"
-    cores = {r: min((c for res, c in times if res == r and c <= max(free[r], 1)), key=lambda c: times[(r, c)]) for r in nbytes}
-    finish = {r: at[r] + times[(r, cores[r])] for r in nbytes}
-    if other in finish and free[other] and finish[other] < finish[planned] and nbytes[other] <= nbytes[planned]:
+
+    cores = {}
+    for resource in nbytes:
+        available_cores = max(free[resource], 1)
+        eligible_counts = [count for candidate_resource, count in times if candidate_resource == resource and count <= available_cores]
+        cores[resource] = min(eligible_counts, key=lambda count: times[(resource, count)], )
+
+    finish = {resource: at[resource] + times[(resource, cores[resource])] for resource in nbytes}
+    if (other in finish and free[other] and finish[other] < finish[planned] and nbytes[other] <= nbytes[planned]):
         return other, cores[other], finish[other]
+
     return planned, 1, at[planned] + times[(planned, 1)]
 
 
@@ -161,7 +171,8 @@ class Gchill:
     def on_submit(self, kernels, view):
         self.times = {k.id: alone(k, view.table, view.peak_bw) for k in kernels}
         self.nbytes = {k.id: traffic(k, view.table) for k in kernels}
-        self.rank = upward_rank(kernels, {kid: t[fastest(t)] for kid, t in self.times.items()})
+        fastest_ns = {kid: times[fastest(times)] for kid, times in self.times.items()}
+        self.rank = upward_rank(kernels, fastest_ns)
         self.ready = []
 
     def on_queued(self, kernel, view):
