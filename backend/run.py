@@ -1,19 +1,12 @@
 """
-one run on simgrid (phase 5): a workload, a policy (by name), the dram setup -> one row of results
-- the platform is backend.platform: 4 core hosts, the accelerator, the dram link (unlimited, lossless or loss)
-- one scheduler actor runs backend.loop on sim/view.py: start the picked kernels as ptasks, share the dram,
-  wait for the first end or the next arrival, finish what ended, repeat
-- dram, after every start and end (final_plan 3.6):
-  - a policy with no bw_order (getattr: a variant sets it to None) shares it fairly: the dram link is set to
-    peak x delivered_fraction(n) and simgrid splits it (backend.platform.set_dram)
-  - a policy with bw_order gets dram.arbiter.allocate_priority in that order. each kernel's core or accel links
-    are capped at its share (split over its cores); a kernel whose share is 0 is suspended until it gets some.
-    the dram link stays at peak, since the shares already include the loss
-  - unlimited: no sharing at all
-- every call runs in its own process (backend/fresh.py): simgrid allows one simulation per process
-checks: tests/test_backend.py (with unlimited dram, the same schedule as backend.replay)
-run from the repo root: python -m backend.run data/workloads/cholesky_8x512.json gchill [loss|lossless|unlimited] [channels]
+run one workload in simgrid and return a summary and kernel schedule
+use backedn.fresh to give each simulation their own process
+-in limited dram modes, policy can supply a bw order, else then running k share bw fairly
+
+run: python -m backedn.run data/workloads/cholesky_8x512.json gchill [loss or lossless or unlimited] [channels]
+
 """
+
 import sys
 from table import table as ktable
 from workloads.format import load

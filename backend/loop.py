@@ -1,9 +1,11 @@
 """
-the scheduling logic both engines share (backend.run on simgrid, backend.replay in plain python), on the view
-policies read (sim/view.py): release kernels, ask the policy, check its picks, start and finish them in the view
-an engine only adds time: it sets view.now and every running kernel's left, starts each picked kernel, and
-says which kernels ended. sharing this code means the engines can only differ in how long kernels take
-the view counts free cores but not which ones, so the loop keeps that (cores_of) for the engine's core hosts
+shceuduling ruels shared by the simgrid and python view
+
+loop releases ready k, check policy picks, and record the completions
+policies read the current state thru view.py
+each enginee updates the clk and remanining work, also start the selected k, and tells loop which ones finished
+loop traks which cpu cores each k holds, view reports how many cores are free
+
 """
 import time
 from table.table import lookup
@@ -11,7 +13,8 @@ from table.table import lookup
 
 class Loop:
     def __init__(self, workload, policy, view):
-        self.policy, self.view = policy, view
+        self.policy = policy
+        self.view = view
         self.deps_left = {k.id: set(k.deps) for k in workload.kernels}
         self.arrivals = sorted((k.arrival_ns, k.id) for k in workload.kernels) #not arrived yet, soonest first
         self.arrived = set()
@@ -24,17 +27,20 @@ class Loop:
         self.timed(policy.on_submit, workload.kernels, view)
 
     def timed(self, fn, *args):
-        t0 = time.perf_counter_ns()
-        out = fn(*args)
-        self.sched_ns += time.perf_counter_ns() - t0
         
-        return out
+        start_ns = time.perf_counter_ns()
+        result = fn(*args)
+        self.sched_ns += time.perf_counter_ns() - start_ns
+        
+        return result
 
     def all_done(self):
         return len(self.ran) == len(self.view.kernels)
 
     def next_arrival_ns(self):
-        return self.arrivals[0][0] if self.arrivals else None
+        if not self.arrivals:
+            return None
+        return self.arrivals[0][0]
 
     #every kernel that arrives by now; release the ones whose deps are done
     def arrive(self):
@@ -77,19 +83,21 @@ class Loop:
     #kernels that ended at view.now: free their resources, then release the children that are ready
     def finish(self, kids):
         for kid in sorted(kids):
-            r = self.view.running[kid]
-            self.ran[kid] = (r.resource, r.cores, r.start, self.view.now, self.cost.pop(kid)[1])
+            running = self.view.running[kid]
+            self.ran[kid] = (running.resource, running.cores, running.start, self.view.now, self.cost.pop(kid)[1],)
             self.view.finish(kid)
-            self.core = [None if c == kid else c for c in self.core]
+            self.core = [None if owner == kid else owner for owner in self.core]
+
         for kid in sorted(kids):
             for child in self.view.children[kid]:
                 self.deps_left[child].discard(kid)
-                
                 if not self.deps_left[child] and child in self.arrived:
                     self.release(child)
 
     #nothing running and nothing left to arrive, but kernels aren't done: the policy never started them
     def check_stuck(self):
-        if not self.view.running and not self.arrivals and not self.all_done():
-            stuck = sorted(k.id for k in self.view.kernels if k.id not in self.ran)
-            raise RuntimeError(f"kernels {stuck[:10]}... never started: the policy never picked them")
+        if self.view.running or self.arrivals or self.all_done():
+            return
+        stuck = sorted(k.id for k in self.view.kernels if k.id not in self.ran)
+        raise RuntimeError("the policy never started them")
+    
