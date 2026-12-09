@@ -1,5 +1,6 @@
 """
-textbook heft (topcuoglu, hariri, wu 2002), moved from gchill@bc6000d sim/policies/heft.py onto sim/view.py
+heft
+
 - processors: the 4 cpu cores (one kernel each, 1 core) and the accelerator
 - costs: a kernel alone with the dram to itself (gchill.alone): max(compute, bytes / peak). communication is
   0: the cpu and the accelerator share the dram, nothing is copied between them
@@ -10,7 +11,7 @@ textbook heft (topcuoglu, hariri, wu 2002), moved from gchill@bc6000d sim/polici
   it was released, and everything before it on that processor started. heft never moves a kernel
 - the cpu processors are virtual cores: as many as real ones, so a real core is free when a virtual one is
 - no bw_order: the dram is shared fairly. heft is blind to dram sharing, its plan's times are standalone
-checks: tests/test_heft.py (the same schedule as SAGA's HEFT on random dags, contention off)
+
 """
 from policies.gchill import alone
 from workloads.format import topological
@@ -44,11 +45,10 @@ def upward_rank(kernels, w):
 #the first idle gap that is long enough, or after the last slot
 def earliest_gap(slots, ready, t):
     start = ready
-    for s, e in slots:
-        if start + t <= s:
+    for booked_start, booked_end in slots:
+        if start + t <= booked_start:
             return start
-        start = max(start, e)
-    return start
+        start = max(start, booked_end)
 
 
 #the whole plan, before anything runs -> {kernel id: (processor, start, end)}
@@ -62,13 +62,17 @@ def plan(kernels, w):
         k = by_id[kid]
         ready = max([k.arrival_ns] + [out[d][2] for d in k.deps])
         best = None
-        for p, t in w[kid].items():
-            start = earliest_gap(busy.setdefault(p, []), ready, t)
-            if best is None or start + t < best[2]:
-                best = (p, start, start + t)
+        for processor, duration in w[kid].items():
+            slots = busy.setdefault(processor, [])
+            start = earliest_gap(slots, ready, duration)
+            finish = start + duration
+            if best is None or finish < best[2]:
+                best = (processor, start, finish)
+
         out[kid] = best
-        busy[best[0]].append(best[1:])
-        busy[best[0]].sort()
+        processor, start, finish = best
+        busy[processor].append((start, finish))
+        busy[processor].sort()
     return out
 
 

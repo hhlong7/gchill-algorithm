@@ -1,6 +1,6 @@
 """
 eshcs, the baseline from Xu, Shi, Chen, "Efficient tasks scheduling in multicore systems integrated with hardware
-accelerators", J. Supercomputing 2023 (moved from gchill@400d2ba sim/policies/eshcs.py onto sim/view.py).
+accelerators", J. Supercomputing 2023.
 the most recent scheduler for the same problem (cpu cores + an accelerator, minimize makespan). it ignores memory
 contention. two phases:
 
@@ -25,7 +25,9 @@ changes from the paper:
 - no deadlines and no communication cost (shared dram): every exit kernel gets the critical path as deadline
 costs: alone with the dram to itself (gchill.alone). no bw_order: the dram is shared fairly
 hw_share: picked on data/workloads only (python -m runs.tune_eshcs), never on data/heldout
+
 """
+
 import numpy as np
 from scipy.optimize import Bounds, LinearConstraint, milp
 from policies.gchill import alone
@@ -39,8 +41,9 @@ HW_SHARE = 1.0 #picked by runs/tune_eshcs.py on data/workloads: the best by far 
 #kernels in topological order -> groups by dag level. level 0 = no deps, level n = 1 + the biggest dep
 def levels(kernels):
     level = {}
-    for k in kernels:
-        level[k.id] = 1 + max((level[d] for d in k.deps), default=-1)
+    for kernel in kernels:
+        highest_parent_level = max((level[parent] for parent in kernel.deps), default=-1,)
+        level[kernel.id] = 1 + highest_parent_level
     groups = [[] for _ in range(max(level.values()) + 1)]
     for kid, lv in level.items():
         groups[lv].append(kid)
@@ -51,10 +54,10 @@ def levels(kernels):
 def knapsack(ids, gain, cost, budget):
     if not ids or budget <= 0:
         return set()
-    c = -np.array([gain[i] for i in ids])
-    a = np.array([[cost[i] for i in ids]])
-    res = milp(c, constraints=LinearConstraint(a, -np.inf, budget), integrality=np.ones(len(ids)), bounds=Bounds(0, 1))
-    return {i for i, x in zip(ids, res.x) if x > 0.5}
+    objective = -np.array([gain[kid] for kid in ids])
+    cost_matrix = np.array([[cost[kid] for kid in ids]])
+    result = milp(objective, constraints=LinearConstraint(cost_matrix, -np.inf, budget), integrality=np.ones(len(ids)), bounds=Bounds(0, 1), )
+    return {kid for kid, value in zip(ids, result.x) if value > 0.5}
 
 
 #w_hw has only the kernels allowed on the accelerator -> the set of ids that go there
@@ -168,7 +171,10 @@ class Eshcs:
         self.accel_line, self.cpu_ready = [], []
 
     def on_queued(self, kernel, view):
-        (self.accel_line if kernel.id in self.on_accel else self.cpu_ready).append(kernel)
+        if kernel.id in self.on_accel:
+            self.accel_line.append(kernel)
+        else:
+            self.cpu_ready.append(kernel)
 
     #the accelerator takes its line in order; cpu kernels: urgent first, then by priority, then ready first
     def pick(self, view):
@@ -179,9 +185,10 @@ class Eshcs:
         if free and self.cpu_ready:
             pri = priorities(self.kernels, self.et, self.est, self.lft, self.spr, self.succ, view.now)
 
-            def rank(k):
-                urgent = urgency(self.et[k.id], self.est[k.id], self.lft[k.id], view.now) >= 1.0
-                return (urgent, pri[k.id])
+            def ready_order(kernel):
+                kid = kernel.id
+                urgent = urgency(self.et[kid], self.est[kid], self.lft[kid], view.now) >= 1.0
+                return urgent, pri[kid]
 
             for k in sorted(self.cpu_ready, key=rank, reverse=True)[:free]:
                 picks.append((k, "cpu", 1))

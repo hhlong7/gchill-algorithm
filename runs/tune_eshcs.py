@@ -4,7 +4,9 @@ picks ESHCS's hw_share (the paper's hardware percentage) on data/workloads only,
 - score = geometric mean makespan over those 48 runs, lowest wins: the setting that suits ESHCS best overall,
   so the baseline isn't handicapped
 run from the repo root: python -m runs.tune_eshcs
+
 """
+
 import glob
 import math
 import os
@@ -17,15 +19,32 @@ TABLES = ("data/kernel_table.csv", "data/kernel_table_bigsram.csv")
 CHANNELS = (1, 2, 4)
 
 if __name__ == "__main__":
-    ws = [load(p) for p in sorted(glob.glob("data/workloads/*.json"))]
-    jobs = [(w, f"eshcs:{s}", "loss", ch, t) for s in SHARES for w in ws for ch in CHANNELS for t in TABLES]
-    rows = [r for r, _ in run_many(simulate, jobs, workers=os.cpu_count())]
-    per = len(jobs) // len(SHARES)
-    score = {}
-    for i, s in enumerate(SHARES):
-        ms = [r["makespan_ns"] for r in rows[i * per:(i + 1) * per]]
-        score[s] = math.exp(sum(math.log(m) for m in ms) / len(ms)) / 1e6
-    best = min(score, key=score.get)
-    for s in SHARES:
-        print(f"hw_share {s:.1f}: geomean makespan {score[s]:8.3f} ms  ({score[s] / score[best] - 1:+6.1%} vs the best)")
-    print(f"best: hw_share = {best} -> set HW_SHARE in policies/eshcs.py")
+    workloads = [load(path) for path in sorted(glob.glob("data/workloads/*.json"))]
+    jobs = []
+    makespans_by_policy = {}
+
+    for share in SHARES:
+        policy_name = f"eshcs:{share}"
+        makespans_by_policy[policy_name] = []
+        for workload in workloads:
+            for channels in CHANNELS:
+                for table_path in TABLES:
+                    jobs.append((workload, policy_name, "loss", channels, table_path))
+
+    for result, _ in run_many(simulate, jobs, workers=os.cpu_count()):
+        makespans_by_policy[result["policy"]].append(result["makespan_ns"])
+
+    scores = {}
+    for share in SHARES:
+        makespans_ns = makespans_by_policy[f"eshcs:{share}"]
+        mean_log_ns = sum(math.log(ns) for ns in makespans_ns) / len(makespans_ns)
+        scores[share] = math.exp(mean_log_ns) / 1e6
+
+    best_share = min(scores, key=scores.get)
+    for share in SHARES:
+        relative_gap = scores[share] / scores[best_share] - 1
+        print(
+            f"hw_share {share:.1f}: geomean makespan {scores[share]:8.3f} ms  "
+            f"({relative_gap:+6.1%} vs the best)"
+        )
+    print(f"best: hw_share = {best_share} -> set HW_SHARE in policies/eshcs.py")

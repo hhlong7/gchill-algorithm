@@ -1,8 +1,7 @@
 """
-fifo, the simplest baseline (moved from gchill@bc6000d sim/policies/fifo.py onto sim/view.py):
-kernels start in the order they are released and run to completion. the first one in line goes on the
-accelerator if it can run there and it is free, else on 1 cpu core; if neither is free, it and everyone behind
-it waits. no bw_order: the dram is shared fairly
+start kernels in release order
+the first waiting kernel uses a free accel if it has an accel entry, otherwise it uses one free cpu core or waits
+
 """
 from table.table import shape_key
 
@@ -16,7 +15,8 @@ class Fifo:
 
     def pick(self, view):
         picks = []
-        free_cores, accel_free = view.free_cores, view.accel_free
+        free_cores = view.free_cores
+        accel_free = view.accel_free
         while self.waiting:
             kernel = self.waiting[0]
             
