@@ -30,8 +30,12 @@ def simulate(workload, policy_name, mode = "loss", channels = 1, table_path = TA
     view = View(workload.kernels, ktable.load(table_path), peak_bw=PEAK_GBPS * channels)
     policy = make_policy(policy_name)
     order = getattr(policy, "bw_order", None)
-    deliver = (lambda n: delivered_fraction(n, channels)) if mode == "loss" else (lambda n: 1.0)
     out = {}
+
+    def deliver(active_kernels):
+        if mode == "loss":
+            return delivered_fraction(active_kernels, channels)
+        return 1.0
 
     def scheduler():
         loop = Loop(workload, policy, view)
@@ -44,7 +48,12 @@ def simulate(workload, policy_name, mode = "loss", channels = 1, table_path = TA
             if mode == "unlimited":
                 return
             if order is None:
-                p.set_dram(sum(loop.cost[kid][1] > 0 for kid in view.running))
+                memory_kernels = 0
+                for kid in view.running:
+                    dram_bytes = loop.cost[kid][1]
+                    if dram_bytes > 0:
+                        memory_kernels += 1
+                p.set_dram(memory_kernels)
                 return
             demands = {kid: loop.cost[kid][1] / loop.cost[kid][0] for kid in view.running} #GB/s
             shares = allocate_priority(demands, order(view), view.peak_bw, deliver)
@@ -69,7 +78,8 @@ def simulate(workload, policy_name, mode = "loss", channels = 1, table_path = TA
             for kid in loop.pick():
                 r = view.running[kid]
                 hosts[kid] = [p.accel] if r.resource == "accel" else [p.cores[i] for i in loop.cores_of(kid)]
-                execs[kid] = p.start(hosts[kid], *loop.cost[kid])
+                compute_ns, dram_bytes = loop.cost[kid]
+                execs[kid] = p.start(hosts[kid], compute_ns, dram_bytes)
                 running.push(execs[kid])
             share_dram()
             loop.check_stuck()
@@ -84,10 +94,19 @@ def simulate(workload, policy_name, mode = "loss", channels = 1, table_path = TA
             except TimeoutException: #an arrival comes first
                 view.now = nxt
                 continue
-            while (more := running.test_any()) is not None: #others that ended at this same time
-                ended.append(more)
+
+            activity = running.test_any()
+            while activity is not None:
+                ended.append(activity)
+                activity = running.test_any()
+
             view.now = e.clock * 1e9
-            kids = [kid for kid, ex in execs.items() if any(ex is x for x in ended)]
+
+            kids = []
+            for kid, activity in execs.items():
+                if any(activity is finished for finished in ended):
+                    kids.append(kid)
+
             for kid in kids:
                 del execs[kid], hosts[kid]
             loop.finish(kids)
@@ -103,10 +122,13 @@ def simulate(workload, policy_name, mode = "loss", channels = 1, table_path = TA
 #one row of results from a finished loop
 def row(workload, policy_name, mode, channels, loop, view):
     ran = loop.ran.values()
-    makespan = max(end for _, _, _, end, _ in ran) - min(k.arrival_ns for k in workload.kernels)
+    last_finish = max(finish_ns for _, _, _, finish_ns, _ in ran)
+    first_arrival = min(kernel.arrival_ns for kernel in workload.kernels)
+    makespan = last_finish - first_arrival
+    nbytes = sum(dram_bytes for _, _, _, _, dram_bytes in ran)
+
     busy_cores = sum(cores * (end - start) for res, cores, start, end, _ in ran if res == "cpu")
     busy_accel = sum(end - start for res, _, start, end, _ in ran if res == "accel")
-    nbytes = sum(b for *_, b in ran)
     return {
         "workload": workload.name, "policy": policy_name, "mode": mode, "channels": channels,
         "n_kernels": len(workload.kernels),
