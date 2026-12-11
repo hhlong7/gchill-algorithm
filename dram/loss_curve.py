@@ -1,5 +1,5 @@
 """
-dram loss curve (phase 6): the fraction of peak dram bandwidth delivered when n kernels stream at once
+dram loss curve : the fraction of peak dram bandwidth delivered when n kernels stream at once
 - ramulator 2.1, the spike's setup (spikes/ramulator_streams.py): ddr4-2400, 1 rank, MOP4CLXOR, FRFCFS, open rows
 - channels 1, 2, 4 => peak 19.2, 38.4, 76.8 GB/s (stage d's bandwidths); lines interleave across the channels
 - n = 1..8 streams: at most 5 kernels run at once (4 cores + the accelerator), 6..8 are headroom
@@ -8,7 +8,7 @@ dram loss curve (phase 6): the fraction of peak dram bandwidth delivered when n 
 - fit per channel count: f(n) = f(1) x (1 - s (n - 1)), f(1) measured, s by least squares over n = 2..8
   => monotone by construction, and s compares directly with the old model's delivered = peak x (1 - s (n - 1))
 - data/loss_curve.csv: one row per (channels, n): the mean and std over the seeds, and the fitted fraction
-checks: every fraction in (0, 1] (tests/test_loss_curve.py checks the rest)
+
 run from the repo root: python -m dram.loss_curve
 """
 import csv

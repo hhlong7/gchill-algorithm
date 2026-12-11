@@ -5,7 +5,7 @@ loss curve on. every run's row -> results/experiments.csv, then the tables for t
 2. how much longer each baseline takes than gchill (geometric mean over the setups), per channel count
 3. every workload's makespan with 1 channel and the small accelerator
 the held-out workloads were never used to pick any setting, so they are the fair test
-run from the repo root: python -m runs.experiments   (about 2 minutes)
+run from the repo root: python -m runs.experiments
 """
 import csv
 import os

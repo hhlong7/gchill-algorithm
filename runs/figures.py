@@ -4,7 +4,7 @@ the result figures for the slides, as png files in results/figures/
 2. the same, at 4, 2 and 1 dram channels (less bandwidth to the right)
 3. what each piece of gchill is worth: how much longer a run takes with it switched off
 figures 1 and 2 read results/experiments.csv, so run python -m runs.experiments first
-figure 3 runs the ablation itself (about 1 minute)
+figure 3 runs the ablation itself
 run from the repo root: python -m runs.figures
 """
 import csv
@@ -87,7 +87,7 @@ def figure_baselines(ms):
     save(fig, "1_baselines")
 
 
-#2. the same at 4, 2 and 1 channel: does gchill's lead grow when dram is scarce?
+#2. the same at 4, 2 and 1 channel: does gchill's lead grow when dram is limited
 def figure_channels(ms):
     channels = [4, 2, 1]
     colors = [BLUE, ORANGE, AQUA, YELLOW]
