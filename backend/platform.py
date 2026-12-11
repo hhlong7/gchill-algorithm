@@ -1,23 +1,21 @@
-"""
-the simulated soc on simgrid (phase 5): 4 cpu cores, the accelerator, and one shared dram
-- star zone: every host has its own link to the center. the core and accel links never limit anything;
-  mem's link is the dram link, so every kernel's bytes cross it and kernels running together share it
-- host speed 1e9 "flop"/s, so a kernel's work is its compute_ns from the kernel table
-- ptask model (L07): a kernel takes max(compute, bytes / its share of the dram), simgrid does the sharing
-- a kernel on k cores is one ptask over k core hosts: the table's k-core time on each, its bytes split evenly
-- dram modes: "unlimited" (never limits), "lossless" (peak, split evenly), "loss" (peak x delivered_fraction(n))
-- loss: simgrid ignores a link's NONLINEAR sharing callback under L07 (checked: never called), so the backend
-  sets the dram link to peak x delivered_fraction(n) itself whenever n, the number of running kernels that move
-  bytes, changes. n only changes when a kernel starts or ends, so this is exact
-checks: tests/test_platform.py (hand calculations)
-"""
-
 from simgrid import Link, LinkInRoute, this_actor
 from dram.loss_curve import PEAK_GBPS, delivered_fraction
 
+"""
+this build the simgrid for 4 cpu cores and one accel
+all mem traffic passes through a shared dram link
+
+simgrid host run at 1e9 flop per s, k table compute time in ns can be passed as the work amount
+a kernel using mult cores runs as one // task, each assigned core gets the table compute time for that core count
+the k memory traffic is split evenly across thsoe cores
+
+dram has 3 settings, unlimited, lossless at peak bw, and loss, with fair sharing in loss
+
+"""
+
 CORES = 4
-SPEED = 1e9 # flop/s: 1 unit of work = 1 ns
-FAT = 1e15 # bytes/s, links without limit
+SPEED = 1e9 #flop/s
+FAT = 1e15 #byte/s
 MODES = ("unlimited", "lossless", "loss")
 
 class Platform:
